@@ -1,4 +1,22 @@
 const Publicacion = require('../models/Publicacion');
+const mongoose = require('mongoose');
+const { getGfs } = require('../config/db');
+
+// Función auxiliar para subir un buffer a GridFS (Igual que en productos)
+const subirAGridFS = (buffer, filename, mimetype) => {
+  return new Promise((resolve, reject) => {
+    const gfs = getGfs();
+    if (!gfs) return reject(new Error('GridFS no inicializado'));
+
+    const uploadStream = gfs.openUploadStream(filename, {
+      contentType: mimetype
+    });
+
+    uploadStream.on('finish', () => resolve(uploadStream.id));
+    uploadStream.on('error', reject);
+    uploadStream.end(buffer);
+  });
+};
 
 // Listar publicaciones activas
 exports.getPublicaciones = async (req, res) => {
@@ -18,14 +36,21 @@ exports.crearPublicacion = async (req, res) => {
     if (!req.file) return res.status(400).json({ message: 'Archivo requerido' });
 
     const { titulo, descripcion, tipo } = req.body;
+    
+    // Subimos el archivo desde el buffer a GridFS
+    const archivoId = await subirAGridFS(req.file.buffer, req.file.originalname, req.file.mimetype);
+
     const publicacion = await Publicacion.create({
-      titulo, descripcion,
+      titulo, 
+      descripcion,
       tipo: tipo || 'imagen',
-      archivoId: req.file.id,
+      archivoId: archivoId, // Usamos el ID que nos devuelve GridFS
       autor: req.usuario._id
     });
+    
     res.status(201).json(publicacion);
   } catch (error) {
+    console.error("Error al crear publicación:", error);
     res.status(500).json({ message: error.message });
   }
 };
