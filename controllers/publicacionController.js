@@ -2,7 +2,7 @@ const Publicacion = require('../models/Publicacion');
 const mongoose = require('mongoose');
 const { getGfs } = require('../config/db');
 
-// Función auxiliar para subir un buffer a GridFS (Igual que en productos)
+// Función auxiliar para subir un buffer a GridFS
 const subirAGridFS = (buffer, filename, mimetype) => {
   return new Promise((resolve, reject) => {
     const gfs = getGfs();
@@ -44,7 +44,7 @@ exports.crearPublicacion = async (req, res) => {
       titulo, 
       descripcion,
       tipo: tipo || 'imagen',
-      archivoId: archivoId, // Usamos el ID que nos devuelve GridFS
+      archivoId: archivoId,
       autor: req.usuario._id
     });
     
@@ -55,12 +55,58 @@ exports.crearPublicacion = async (req, res) => {
   }
 };
 
-// Eliminar (admin)
+// Actualizar (admin) - Solo texto o reemplazar imagen
+exports.actualizarPublicacion = async (req, res) => {
+  try {
+    const { titulo, descripcion } = req.body;
+    const publicacion = await Publicacion.findById(req.params.id);
+    
+    if (!publicacion) return res.status(404).json({ message: 'Publicación no encontrada' });
+
+    // Si el admin sube una nueva imagen, la guardamos y borramos la vieja
+    if (req.file) {
+      const nuevoArchivoId = await subirAGridFS(req.file.buffer, req.file.originalname, req.file.mimetype);
+      
+      // Borrar el archivo viejo de GridFS (opcional pero recomendado)
+      const gfs = getGfs();
+      try {
+        await gfs.delete(new mongoose.Types.ObjectId(publicacion.archivoId));
+      } catch (err) {
+        console.log("No se pudo borrar la imagen antigua:", err.message);
+      }
+      
+      publicacion.archivoId = nuevoArchivoId;
+    }
+
+    publicacion.titulo = titulo || publicacion.titulo;
+    publicacion.descripcion = descripcion || publicacion.descripcion;
+    
+    await publicacion.save();
+    res.json(publicacion);
+  } catch (error) {
+    console.error("Error al actualizar publicación:", error);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Eliminar (admin) - Borrado físico
 exports.eliminarPublicacion = async (req, res) => {
   try {
-    const pub = await Publicacion.findByIdAndUpdate(req.params.id, { activo: false }, { new: true });
-    if (!pub) return res.status(404).json({ message: 'No encontrada' });
-    res.json({ message: 'Eliminada' });
+    const publicacion = await Publicacion.findById(req.params.id);
+    if (!publicacion) return res.status(404).json({ message: 'No encontrada' });
+
+    // Borrar la imagen de GridFS
+    const gfs = getGfs();
+    try {
+      await gfs.delete(new mongoose.Types.ObjectId(publicacion.archivoId));
+    } catch (err) {
+      console.log("No se pudo borrar el archivo de GridFS:", err.message);
+    }
+
+    // Borrar el documento de la base de datos
+    await Publicacion.findByIdAndDelete(req.params.id);
+    
+    res.json({ message: 'Publicación eliminada correctamente' });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
